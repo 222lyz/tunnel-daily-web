@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f4c5c" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>探矿日清日结生成工具</title>
+  <style>/*__INLINE_CSS__*/</style>
+</head>
+<body>
+  <div class="app">
+    <header class="hero">
+      <div class="hero-inner">
+        <div class="hero-top">
+          <div class="brand">
+            <span class="brand-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+            </span>
+            <div>
+              <h1>探矿日清日结生成工具</h1>
+              <p class="subtitle">昨日 Word + 今日各矿 Excel，一键更新今日日清日结 Word</p>
+            </div>
+          </div>
+          <span class="privacy-badge" title="所有 Word / Excel 解析与生成均在手机浏览器本地完成，不上传任何服务器">
+            <span class="dot"></span>纯本地运算
+          </span>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- WeChat built-in browser notice -->
+      <div id="wechat-tip" class="banner banner-info hidden">
+        <div class="banner-body">
+          <strong>微信内置浏览器提示：</strong>可直接预览核对计算结果；若点下载 Word 无反应，点右上角 <strong>⋯</strong> 选择「在浏览器打开」即可一键保存或转发。
+        </div>
+        <button id="btn-close-wechat-tip" class="icon-close" type="button" aria-label="关闭提示">×</button>
+      </div>
+
+      <!-- Step 1: Base Word (Yesterday's Word or New-Period Template) -->
+      <section class="card">
+        <div class="card-header">
+          <div class="step-title">
+            <span class="step-num">1</span>
+            <h2>上传昨日日清日结 Word（底稿）</h2>
+          </div>
+          <button id="btn-clear-base" class="text-btn danger hidden" type="button">重选底稿</button>
+        </div>
+
+        <input id="input-base" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="sr-only" />
+
+        <div id="base-drop" class="drop-zone">
+          <div class="drop-icon" aria-hidden="true">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 12 15 15"/></svg>
+          </div>
+          <p class="drop-title">选择昨天的日清日结 Word（或 26 号新期模板）</p>
+          <p class="drop-hint">保留你原文档的全部字号、页边距、表格宽度与空行排版，只更新数值和日期</p>
+          <button id="btn-pick-base" class="btn btn-primary" type="button">+ 选择底稿 Word (.docx)</button>
+        </div>
+
+        <div id="base-info" class="base-info hidden">
+          <div class="base-info-top">
+            <span class="badge badge-word">W</span>
+            <strong id="base-filename" class="base-filename"></strong>
+            <span id="base-date-tag" class="pill"></span>
+          </div>
+
+          <div class="date-bar">
+            <label class="field">
+              <span class="field-label">今日业务日期</span>
+              <input id="target-date" type="date" class="input" />
+            </label>
+            <label class="check-card">
+              <input id="chk-reset" type="checkbox" />
+              <span>
+                <strong>26 日换期归零</strong>
+                <small>累计进尺与影响天数从 0 起算</small>
+              </span>
+            </label>
+          </div>
+
+          <div id="base-projects-summary" class="mini-table-wrap"></div>
+        </div>
+      </section>
+
+      <!-- Step 2: Today's Mine Excels -->
+      <section id="excel-card" class="card">
+        <div class="card-header">
+          <div class="step-title">
+            <span class="step-num">2</span>
+            <h2>上传今日各矿生产报表 Excel</h2>
+          </div>
+          <button id="btn-clear-excels" class="text-btn danger hidden" type="button">清空报表</button>
+        </div>
+
+        <input id="input-excels" type="file" accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple class="sr-only" />
+
+        <div id="excel-drop" class="drop-zone compact">
+          <p class="drop-title">多选或分批添加今天各金矿的 Excel 报表（.xlsx）</p>
+          <p class="drop-hint">自动跳过报表内嵌照片，20MB+ 大表手机上也能秒速读完</p>
+          <button id="btn-pick-excels" class="btn btn-secondary" type="button">+ 选择各矿 Excel (.xlsx)</button>
+        </div>
+
+        <div id="excel-chips-wrap" class="file-section hidden">
+          <div class="sub-header">
+            <span>已传报表（<strong id="excel-count">0</strong> 份）</span>
+            <span id="mine-match-hint" class="sub-tip"></span>
+          </div>
+          <div id="excel-chips" class="chip-list"></div>
+        </div>
+
+        <div class="options-row">
+          <label class="inline-check">
+            <input id="chk-allow-missing" type="checkbox" />
+            <span>允许缺矿留空（某矿未发报表时先出稿）</span>
+          </label>
+          <label class="inline-check">
+            <input id="chk-keep-plan" type="checkbox" />
+            <span>保留底稿月计划（不按 Excel 覆盖）</span>
+          </label>
+        </div>
+
+        <div id="upload-errors" class="alert-list hidden"></div>
+      </section>
+
+      <!-- Optional Step 2.5: Outsourced Drilling Update -->
+      <section id="drill-card" class="card hidden">
+        <details id="drill-details">
+          <summary class="cfg-summary">
+            <div class="cfg-summary-left">
+              <span class="step-num soft">选</span>
+              <div>
+                <div class="cfg-title">委外勘探今日数据（可选 · 粘贴文字或直接改）</div>
+                <div id="drill-status" class="cfg-status">识别到底稿含委外勘探表，可粘贴微信钻孔进度自动更新</div>
+              </div>
+            </div>
+            <span class="cfg-caret">展开</span>
+          </summary>
+
+          <div class="cfg-body">
+            <textarea id="drill-paste" class="textarea" rows="4" placeholder="直接粘贴微信群里的委外钻孔进度文字（含钻孔编号、今日进尺、累计孔深/进尺即可自动填入下方表格）..."></textarea>
+            <div class="cfg-actions">
+              <button id="btn-parse-drill" class="btn btn-secondary btn-sm" type="button">识别粘贴文字并填入下表</button>
+              <button id="btn-clear-drill-paste" class="btn btn-ghost btn-sm" type="button">清空文本框</button>
+            </div>
+            <div id="drill-table-wrap" class="mini-table-wrap"></div>
+          </div>
+        </details>
+      </section>
+
+      <!-- Generate Button -->
+      <div class="generate-wrap">
+        <button id="btn-generate" class="btn btn-accent btn-lg" type="button">
+          预览并生成今日日清日结 Word
+        </button>
+      </div>
+
+      <!-- Step 3: Preview & Download -->
+      <section id="result-card" class="card hidden">
+        <div class="card-header">
+          <div class="step-title">
+            <span class="step-num">3</span>
+            <h2>核对结果与导出 Word</h2>
+          </div>
+          <span id="result-filename" class="filename-pill"></span>
+        </div>
+
+        <div class="download-actions">
+          <button id="btn-download" class="btn btn-success btn-lg" type="button">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>下载今日日清日结 (.docx)</span>
+          </button>
+          <button id="btn-share" class="btn btn-secondary btn-lg hidden" type="button">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+            <span>转发 / 分享文件</span>
+          </button>
+        </div>
+
+        <div id="audit-box" class="audit-box"></div>
+        <div id="summary-preview" class="summary-preview"></div>
+        <div id="result-table-wrap" class="table-scroll"></div>
+        <p class="edit-tip">提示：如个别行的「今日/本月/状态/说明/备注」需要临时微调，可直接在表格里修改，下载时会自动按改后的值写入 Word。</p>
+      </section>
+
+      <!-- Collapsible Local Config Card (100% sanitized, file OR paste!) -->
+      <section class="card config-card">
+        <details id="cfg-details">
+          <summary class="cfg-summary">
+            <div class="cfg-summary-left">
+              <span class="cfg-icon">⚙</span>
+              <div>
+                <div class="cfg-title">矿区、报表列与工程对照配置（可选 · 仅存本机）</div>
+                <div id="cfg-status" class="cfg-status">未导入配置：自动识别工作表列并按工程相似度匹配</div>
+              </div>
+            </div>
+            <span class="cfg-caret">展开</span>
+          </summary>
+
+          <div class="cfg-body">
+            <p class="cfg-desc">
+              本网页<strong>完全脱敏</strong>，不内置任何矿区、金矿、工程或工作表名。支持导入电脑上的 <code>手机端配置.json</code>、<code>配置.json</code> 或 <code>工程对照表.json</code>（仅保存在手机本地浏览器），也可直接粘贴 JSON 文本保存，彻底避开手机文件选择器找不到 <code>.json</code> 的麻烦。
+            </p>
+
+            <input id="input-cfg" type="file" accept=".json,application/json,text/plain,*/*" class="sr-only" />
+            <div class="cfg-actions">
+              <button id="btn-import-cfg" class="btn btn-secondary btn-sm" type="button">选择 JSON 文件导入</button>
+              <button id="btn-export-cfg" class="btn btn-secondary btn-sm" type="button">导出本机配置</button>
+              <button id="btn-reset-cfg" class="btn btn-ghost danger btn-sm" type="button">清空本机配置</button>
+            </div>
+
+            <div class="paste-cfg-box">
+              <label class="field-label" for="cfg-paste">或直接粘贴配置 JSON 文本（最适合微信里复制粘贴）</label>
+              <textarea id="cfg-paste" class="textarea mono" rows="4" placeholder='将电脑配置 JSON 内容粘贴到这里，点下方「保存粘贴的配置」即可...'></textarea>
+              <div class="cfg-actions">
+                <button id="btn-save-paste-cfg" class="btn btn-primary btn-sm" type="button">保存粘贴的配置</button>
+              </div>
+            </div>
+          </div>
+        </details>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>规则：累计 = 昨日累计 + 今日进尺 · 影响天数按今日为 0 累加 · 26 日自动换期归零 · 100% 保留原 Word 版式</span>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script>/*__INLINE_JS__*/</script>
+</body>
+</html>

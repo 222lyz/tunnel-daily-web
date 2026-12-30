@@ -16,6 +16,9 @@ import {
 import { generateDailyDocx } from './docx-writer.js';
 
 const STORAGE_KEY = 'tunnel_daily_local_cfg_v1';
+const BASE_CACHE_KEY = 'tunnel_daily_cached_base_v1';
+const PREV_BASE_CACHE_KEY = 'tunnel_daily_prev_base_v1';
+const MAX_CACHE_BYTES = 1.5 * 1024 * 1024;
 const $ = (id) => document.getElementById(id);
 
 const els = {
@@ -25,7 +28,11 @@ const els = {
   inputBase: $('input-base'),
   baseDrop: $('base-drop'),
   btnPickBase: $('btn-pick-base'),
+  btnRollbackBase: $('btn-rollback-base'),
   btnClearBase: $('btn-clear-base'),
+  cacheBanner: $('cache-banner'),
+  cacheBannerText: $('cache-banner-text'),
+  btnPurgeCache: $('btn-purge-cache'),
   baseInfo: $('base-info'),
   baseFilename: $('base-filename'),
   baseDateTag: $('base-date-tag'),
@@ -76,12 +83,87 @@ const els = {
 const state = {
   cfg: loadStoredConfig(),
   baseDoc: null,
+  baseSourceNote: '', // non-empty when restored from browser localStorage cache
   workbooks: [],   // { id, file, sheetNames, sheets }
   drillEdits: [],  // editable copy of baseDoc.drillRows
   errors: [],
   lastReport: null,
   lastDocxBytes: null,
 };
+
+function bytesToBase64(bytes) {
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < arr.length; i += chunk) {
+    bin += String.fromCharCode(...arr.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function base64ToArrayBuffer(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out.buffer;
+}
+
+function readCachedDoc(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const obj = JSON.parse(raw);
+    if (!obj?.fileName || !obj?.base64) return null;
+    return obj;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedDoc(key, fileName, bytes, source) {
+  try {
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (u8.byteLength > MAX_CACHE_BYTES) return false;
+    const payload = {
+      fileName,
+      base64: bytesToBase64(u8),
+      source,
+      savedAt: new Date().toISOString(),
+    };
+    localStorage.setItem(key, JSON.stringify(payload));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function clearAllCachedBases() {
+  try {
+    localStorage.removeItem(BASE_CACHE_KEY);
+    localStorage.removeItem(PREV_BASE_CACHE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function saveGeneratedAsNextBase(baseDoc, fileName, bytes) {
+  // Keep yesterday's base in PREV_BASE_CACHE_KEY so user can 1-tap rollback to re-run today
+  if (baseDoc?.file && baseDoc?.rawBuffer && baseDoc.file !== fileName) {
+    writeCachedDoc(PREV_BASE_CACHE_KEY, baseDoc.file, baseDoc.rawBuffer, 'previous');
+  }
+  writeCachedDoc(BASE_CACHE_KEY, fileName, bytes, 'generated');
+  updateRollbackButton();
+}
+
+function updateRollbackButton() {
+  const prev = readCachedDoc(PREV_BASE_CACHE_KEY);
+  const show = Boolean(prev && (!state.baseDoc || prev.fileName !== state.baseDoc.file));
+  els.btnRollbackBase.classList.toggle('hidden', !show);
+  if (show) {
+    const shortName = prev.fileName.replace(/公司重点探矿工作日总结\.docx$/, '');
+    els.btnRollbackBase.textContent = `↩ 退回上份(${shortName})`;
+  }
+}
 
 let uidSeq = 1;
 let toastTimer = null;
@@ -111,6 +193,7 @@ function saveStoredConfig(cfg) {
     // ignore
   }
   renderConfigUI();
+restoreCachedBaseOnStartup();
   renderExcelsUI();
 }
 
@@ -123,8 +206,39 @@ function escHtml(s) {
 }
 
 // ============================================================================
-// Step 1: Base Word Handling
+// Step 1: Base Word Handling (Manual Upload + Auto-Restore Local Cache)
 // ============================================================================
+
+async function loadBaseFromBuffer(buf, name, { sourceNote = '', persistCache = true } = {}) {
+  const parsed = await parseBaseDocx(buf, name, {
+    refDate: todayDate(),
+    cfg: state.cfg,
+  });
+  state.baseDoc = parsed;
+  state.baseSourceNote = sourceNote;
+  state.drillEdits = parsed.drillRows.map((r) => ({ ...r }));
+  state.lastReport = null;
+  state.lastDocxBytes = null;
+  els.resultCard.classList.add('hidden');
+
+  if (persistCache) {
+    writeCachedDoc(BASE_CACHE_KEY, name, buf, 'uploaded');
+  }
+
+  // Auto-set target date: if template is blank use its date or today; else yesterday + 1
+  let defaultTarget = todayDate();
+  if (parsed.docDate) {
+    defaultTarget = parsed.allBlankTemplate ? parsed.docDate : addDays(parsed.docDate, 1);
+  }
+  els.targetDate.value = defaultTarget.iso;
+  els.chkReset.checked = defaultTarget.d === 26 || parsed.allBlankTemplate;
+
+  renderBaseUI();
+  renderExcelsUI();
+  renderDrillUI();
+  updateRollbackButton();
+  return parsed;
+}
 
 async function handleBaseFile(file) {
   if (!file) return;
@@ -135,30 +249,29 @@ async function handleBaseFile(file) {
   }
   try {
     const buf = await file.arrayBuffer();
-    const parsed = await parseBaseDocx(buf, name, {
-      refDate: todayDate(),
-      cfg: state.cfg,
-    });
-    state.baseDoc = parsed;
-    state.drillEdits = parsed.drillRows.map((r) => ({ ...r }));
-    state.lastReport = null;
-    state.lastDocxBytes = null;
-    els.resultCard.classList.add('hidden');
-
-    // Auto-set target date: if template is blank use its date or today; else yesterday + 1
-    let defaultTarget = todayDate();
-    if (parsed.docDate) {
-      defaultTarget = parsed.allBlankTemplate ? parsed.docDate : addDays(parsed.docDate, 1);
-    }
-    els.targetDate.value = defaultTarget.iso;
-    els.chkReset.checked = defaultTarget.d === 26 || parsed.allBlankTemplate;
-
-    renderBaseUI();
-    renderExcelsUI();
-    renderDrillUI();
+    const parsed = await loadBaseFromBuffer(buf, name, { sourceNote: '', persistCache: true });
     showToast(`已读取底稿：${parsed.wordRows.length} 项重点探矿工程`);
   } catch (e) {
     showToast(e.message || '读取底稿 Word 失败');
+  }
+}
+
+async function restoreCachedBaseOnStartup() {
+  const cached = readCachedDoc(BASE_CACHE_KEY);
+  if (!cached) {
+    updateRollbackButton();
+    return;
+  }
+  try {
+    const buf = base64ToArrayBuffer(cached.base64);
+    const note =
+      cached.source === 'generated'
+        ? `✓ 已自动载入上次生成的最新底稿（第二天免重传），可直接传今日 Excel`
+        : `✓ 已自动恢复本机缓存的底稿，可直接传今日 Excel`;
+    await loadBaseFromBuffer(buf, cached.fileName, { sourceNote: note, persistCache: false });
+  } catch {
+    clearAllCachedBases();
+    updateRollbackButton();
   }
 }
 
@@ -167,7 +280,15 @@ function renderBaseUI() {
   els.baseDrop.classList.toggle('hidden', Boolean(bd));
   els.baseInfo.classList.toggle('hidden', !bd);
   els.btnClearBase.classList.toggle('hidden', !bd);
-  if (!bd) return;
+  if (!bd) {
+    els.cacheBanner.classList.add('hidden');
+    return;
+  }
+
+  const hasCached = Boolean(readCachedDoc(BASE_CACHE_KEY));
+  els.cacheBanner.classList.toggle('hidden', !state.baseSourceNote && !hasCached);
+  els.cacheBannerText.textContent =
+    state.baseSourceNote || '✓ 已保存在手机本地，下次打开将自动带出，无需重复上传底稿';
 
   els.baseFilename.textContent = bd.file;
   els.baseDateTag.textContent = bd.allBlankTemplate
@@ -392,9 +513,12 @@ async function runGenerate() {
     state.lastReport = report;
     state.lastDocxBytes = bytes;
 
+    // Auto-remember today's generated Word locally for tomorrow (while keeping current state.baseDoc intact for same-session tweaks)
+    saveGeneratedAsNextBase(state.baseDoc, report.fileName, bytes);
+
     renderResult(report);
     els.resultCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    showToast(`已生成 ${report.fileName}`);
+    showToast(`已生成 ${report.fileName}，并已自动缓存供明天免传底稿使用`);
   } catch (e) {
     showToast(e.message || '生成失败');
   }
@@ -542,9 +666,10 @@ function renderResult(report) {
 
 async function getLatestDocxBytes() {
   if (!state.lastReport || !state.baseDoc) return null;
-  // Always include latest drillEdits + inline table edits
+  // Always include latest drillEdits + inline table edits, and sync latest edits into tomorrow's cached base
   state.lastReport.drillRows = state.drillEdits.map((r) => ({ ...r }));
   state.lastDocxBytes = await generateDailyDocx(state.baseDoc, state.lastReport);
+  saveGeneratedAsNextBase(state.baseDoc, state.lastReport.fileName, state.lastDocxBytes);
   return state.lastDocxBytes;
 }
 
@@ -612,6 +737,7 @@ els.btnPickBase.onclick = () => {
 els.inputBase.onchange = (e) => handleBaseFile(e.target.files?.[0]);
 els.btnClearBase.onclick = () => {
   state.baseDoc = null;
+  state.baseSourceNote = '';
   state.drillEdits = [];
   state.lastReport = null;
   state.lastDocxBytes = null;
@@ -619,6 +745,28 @@ els.btnClearBase.onclick = () => {
   renderBaseUI();
   renderExcelsUI();
   renderDrillUI();
+  updateRollbackButton();
+};
+els.btnPurgeCache.onclick = () => {
+  clearAllCachedBases();
+  state.baseSourceNote = '';
+  renderBaseUI();
+  updateRollbackButton();
+  showToast('已清除本机缓存的底稿 Word');
+};
+els.btnRollbackBase.onclick = async () => {
+  const prev = readCachedDoc(PREV_BASE_CACHE_KEY);
+  if (!prev) return;
+  try {
+    const buf = base64ToArrayBuffer(prev.base64);
+    await loadBaseFromBuffer(buf, prev.fileName, {
+      sourceNote: `↩ 已退回上一份底稿（${prev.fileName}），可修正后重新生成当日 Word`,
+      persistCache: true,
+    });
+    showToast(`已退回底稿：${prev.fileName}`);
+  } catch {
+    showToast('退回底稿失败，请手动重选');
+  }
 };
 
 els.targetDate.onchange = () => {
@@ -718,3 +866,4 @@ els.btnResetCfg.onclick = () => {
 };
 
 renderConfigUI();
+restoreCachedBaseOnStartup();

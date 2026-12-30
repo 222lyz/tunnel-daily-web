@@ -43,9 +43,12 @@
         <div class="card-header">
           <div class="step-title">
             <span class="step-num">1</span>
-            <h2>上传昨日日清日结 Word（底稿）</h2>
+            <h2>昨日日清日结 Word（底稿）</h2>
           </div>
-          <button id="btn-clear-base" class="text-btn danger hidden" type="button">重选底稿</button>
+          <div class="header-actions">
+            <button id="btn-rollback-base" class="text-btn hidden" type="button" title="退回上一份底稿（用于当天修正重跑）">↩ 退回上份</button>
+            <button id="btn-clear-base" class="text-btn danger hidden" type="button">重选底稿</button>
+          </div>
         </div>
 
         <input id="input-base" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="sr-only" />
@@ -55,11 +58,16 @@
             <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 12 15 15"/></svg>
           </div>
           <p class="drop-title">选择昨天的日清日结 Word（或 26 号新期模板）</p>
-          <p class="drop-hint">保留你原文档的全部字号、页边距、表格宽度与空行排版，只更新数值和日期</p>
+          <p class="drop-hint">首次上传并生成后，手机本地会自动记住最新 Word，第二天打开免重传底稿</p>
           <button id="btn-pick-base" class="btn btn-primary" type="button">+ 选择底稿 Word (.docx)</button>
         </div>
 
         <div id="base-info" class="base-info hidden">
+          <div id="cache-banner" class="cache-banner hidden">
+            <span id="cache-banner-text"></span>
+            <button id="btn-purge-cache" class="text-btn danger xs" type="button">清除本机缓存</button>
+          </div>
+
           <div class="base-info-top">
             <span class="badge badge-word">W</span>
             <strong id="base-filename" class="base-filename"></strong>
